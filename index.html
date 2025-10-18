@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Save the Cat Clash Game</title>
+    <style>
+        /* CSS Styles */
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+            background-color: #f0f0f0;
+            overflow: hidden; 
+            touch-action: none; 
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        #gameCanvas {
+            border: 2px solid #333;
+            background-color: #ADD8E6; /* Sky Blue background */
+            display: none; 
+            box-shadow: 0 0 20px rgba(0, 0, 0, 0.2);
+        }
+        #startButton {
+            padding: 15px 30px;
+            font-size: 24px;
+            cursor: pointer;
+            background-color: #FF9933; /* Saffron/Orange color */
+            color: white;
+            border: 3px solid #138808; /* Green border */
+            border-radius: 12px;
+            box-shadow: 0 6px 10px rgba(0, 0, 0, 0.3);
+            transition: all 0.3s;
+            z-index: 10;
+            font-weight: bold;
+        }
+        #startButton:hover {
+            background-color: #FF8000;
+            transform: translateY(-2px);
+            box-shadow: 0 8px 15px rgba(0, 0, 0, 0.4);
+        }
+        .screen-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            background: rgba(0, 0, 0, 0.85);
+            color: white;
+            font-size: 24px;
+            text-align: center;
+            z-index: 20;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+        .hidden {
+            display: none !important;
+        }
+        .restartButton {
+            padding: 12px 25px;
+            font-size: 22px;
+            cursor: pointer;
+            margin-top: 25px;
+            background-color: #138808; /* Green */
+            color: white;
+            border: 2px solid #FF9933;
+            border-radius: 8px;
+            transition: background-color 0.3s;
+            font-weight: bold;
+        }
+        .restartButton:hover {
+            background-color: #0d6e03;
+        }
+
+        /* Fireworks container for animation */
+        #fireworksContainer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 100;
+            overflow: hidden;
+            display: none;
+        }
+
+        /* Simple CSS for a firework particle */
+        .firework {
+            position: absolute;
+            width: 5px;
+            height: 5px;
+            border-radius: 50%;
+            opacity: 0;
+            animation: firework-explode 1.5s ease-out;
+        }
+
+        @keyframes firework-explode {
+            0% { opacity: 1; transform: scale(0); }
+            50% { opacity: 1; transform: scale(1.5); }
+            100% { opacity: 0; transform: scale(3); }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="startScreen" class="screen-overlay">
+        <h1>Save the Cat! 🐱 Clash</h1>
+        <p>मधुमक्खियों से बिल्ली को 10 सेकंड के लिए बचाओ।</p>
+        <button id="startButton">START GAME</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="gameOverScreen" class="screen-overlay hidden">
+        <h1>Game Over! 😭</h1>
+        <p class="message"></p>
+        <button class="restartButton" onclick="resetGame(false)">RESTART</button>
+    </div>
+
+    <div id="gameWinScreen" class="screen-overlay hidden">
+        <h1></h1>
+        <p class="message"></p>
+        <button class="restartButton" onclick="resetGame(true)">NEXT LEVEL</button>
+    </div>
+
+    <div id="fireworksContainer"></div>
+
+    <script>
+        // JavaScript Game Logic
+
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const startButton = document.getElementById('startButton');
+        const fireworksContainer = document.getElementById('fireworksContainer');
+
+        // Level Display (Right-Top Corner - will be styled by CSS for simplicity)
+        const levelDisplay = document.createElement('h2');
+        levelDisplay.style.position = 'absolute';
+        levelDisplay.style.top = '10px';
+        levelDisplay.style.right = '10px';
+        levelDisplay.style.color = '#333';
+        levelDisplay.style.zIndex = '15';
+        document.body.appendChild(levelDisplay);
+
+
+        // Game State Variables
+        let drawing = false;
+        let line = [];
+        let cat = { x: 0, y: 0, radius: 25, safe: false, protectedTime: 0 };
+        let beehive = { x: 0, y: 0, radius: 20 };
+        let bees = [];
+        let animationFrameId;
+        let gameActive = false;
+        
+        // Level Variables
+        let currentLevel = 1;
+        const gameTime = 10; 
+        let baseBees = 8;
+        let beeSpeedMultiplier = 1;
+        const BEE_BASE_SPEED = 2; 
+        const LINE_TOUCH_RADIUS = 15; // Bee-Line collision radius
+
+        // --- Utility Functions ---
+
+        function updateLevelDifficulty() {
+            currentLevel++;
+            
+            // Bee Count: हर 2 लेवल पर 1 मधुमक्खी बढ़ाएँ
+            baseBees = 8 + Math.floor((currentLevel - 1) / 2);
+            
+            // Bee Speed: हर लेवल पर गति 20% बढ़ाएँ
+            beeSpeedMultiplier = 1 + (currentLevel - 1) * 0.2; 
+
+            // Dynamic Level Setup: हर 2 लेवल के बाद Cat/Beehive की स्थिति बदलें
+            if (currentLevel % 2 === 0) {
+                // Odd Levels (Standard)
+                beehive.x = canvas.width / 2;
+                beehive.y = 50;
+                cat.x = canvas.width / 2;
+                cat.y = canvas.height - 100;
+            } else {
+                // Even Levels (Challenging) - Position change
+                beehive.x = 50;
+                beehive.y = 50;
+                cat.x = canvas.width - 50;
+                cat.y = canvas.height - 100;
+            }
+        
+            levelDisplay.textContent = `Level ${currentLevel}`;
+        }
+
+        // Mobile-friendly canvas size adjustment
+        function resizeCanvas() {
+            canvas.width = window.innerWidth > 600 ? 500 : window.innerWidth * 0.9;
+            canvas.height = window.innerHeight > 800 ? 700 : window.innerHeight * 0.8;
+            
+            // Initial/Level-based positioning
+            if (currentLevel === 1) {
+                beehive.x = canvas.width / 2;
+                beehive.y = 50;
+                cat.x = canvas.width / 2;
+                cat.y = canvas.height - 100;
+            }
+        }
+
+        function initBees() {
+            bees = [];
+            const numBees = baseBees;
+            const hiveX = beehive.x;
+            const hiveY = beehive.y;
+            
+            for (let i = 0; i < numBees; i++) {
+                const angle = (i / numBees) * Math.PI * 2;
+                bees.push({
+                    x: hiveX + Math.cos(angle) * 50,
+                    y: hiveY + Math.sin(angle) * 50,
+                    radius: 8,
+                    speed: BEE_BASE_SPEED * beeSpeedMultiplier, 
+                    color: 'yellow'
+                });
+            }
+        }
+        
+        // --- Drawing Functions ---
+        
+        function drawCat() {
+            // Cat face drawing logic (same as before)
+            ctx.fillStyle = '#FFA07A'; 
+            ctx.beginPath();
+            ctx.arc(cat.x, cat.y, cat.radius, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#333';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            // Ears (simple triangles)
+            ctx.beginPath();
+            ctx.moveTo(cat.x - cat.radius * 0.7, cat.y - cat.radius * 0.8);
+            ctx.lineTo(cat.x - cat.radius * 0.2, cat.y - cat.radius * 1.5);
+            ctx.lineTo(cat.x - cat.radius * 0.1, cat.y - cat.radius * 0.8);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.moveTo(cat.x + cat.radius * 0.7, cat.y - cat.radius * 0.8);
+            ctx.lineTo(cat.x + cat.radius * 0.2, cat.y - cat.radius * 1.5);
+            ctx.lineTo(cat.x + cat.radius * 0.1, cat.y - cat.radius * 0.8);
+            ctx.fill();
+            ctx.stroke();
+            
+            // Eyes
+            ctx.fillStyle = '#333';
+            ctx.beginPath();
+            ctx.arc(cat.x - 8, cat.y - 5, 3, 0, Math.PI * 2);
+            ctx.arc(cat.x + 8, cat.y - 5, 3, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Nose (simple triangle)
+            ctx.beginPath();
+            ctx.moveTo(cat.x, cat.y + 5);
+            ctx.lineTo(cat.x - 3, cat.y + 10);
+            ctx.lineTo(cat.x + 3, cat.y + 10);
+            ctx.fill();
+
+            ctx.fillStyle = '#333'; 
+            ctx.font = '14px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText('CAT', cat.x, cat.y + 25);
+        }
+
+        function drawBeehive() {
+            ctx.fillStyle = '#FFD700'; 
+            ctx.beginPath();
+            ctx.arc(beehive.x, beehive.y, beehive.radius * 2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#333';
+            ctx.beginPath();
+            ctx.arc(beehive.x, beehive.y, beehive.radius, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        function drawBees() {
+            bees.forEach(bee => {
+                ctx.fillStyle = bee.color;
+                ctx.beginPath();
+                ctx.arc(bee.x, bee.y, bee.radius, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // Stripes 
+                ctx.fillStyle = 'black';
+                ctx.fillRect(bee.x - bee.radius/2, bee.y - bee.radius/4, bee.radius, bee.radius/2);
+            });
+        }
+
+        function drawLine() {
+            if (line.length > 0) {
+                ctx.strokeStyle = '#333333';
+                ctx.lineWidth = 10;
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                ctx.moveTo(line[0].x, line[0].y);
+                for (let i = 1; i < line.length; i++) {
+                    ctx.lineTo(line[i].x, line[i].y);
+                }
+                ctx.stroke();
+            }
+        }
+        
+        function drawTimer() {
+            const timeLeft = Math.max(0, gameTime - cat.protectedTime).toFixed(1);
+            ctx.fillStyle = 'black';
+            ctx.font = '24px Arial';
+            ctx.textAlign = 'right';
+            ctx.fillText(`Time: ${timeLeft}s`, canvas.width - 20, 30);
+            
+            ctx.textAlign = 'left';
+            ctx.fillText(`Level: ${currentLevel}`, 20, 30);
+        }
+
+        // --- Diwali Animation (Fireworks) ---
+        function createFirework(x, y, color) {
+            const firework = document.createElement('div');
+            firework.className = 'firework';
+            firework.style.backgroundColor = color;
+            firework.style.left = `${x}px`;
+            firework.style.top = `${y}px`;
+            fireworksContainer.appendChild(firework);
+
+            // Remove the element after animation ends
+            firework.addEventListener('animationend', () => {
+                firework.remove();
+            });
+        }
+
+        function startDiwaliAnimation() {
+            fireworksContainer.style.display = 'block';
+            
+            const colors = ['#FF4500', '#FFD700', '#ADFF2F', '#00BFFF', '#FFFFFF'];
+            
+            for (let i = 0; i < 20; i++) {
+                // Random position within the canvas/viewport area
+                const x = Math.random() * window.innerWidth;
+                const y = Math.random() * window.innerHeight;
+                const color = colors[Math.floor(Math.random() * colors.length)];
+                
+                // Delay fireworks slightly for a cascade effect
+                setTimeout(() => {
+                    createFirework(x, y, color);
+                }, Math.random() * 500);
+            }
+
+            // Hide the container after animation finishes
+            setTimeout(() => {
+                fireworksContainer.style.display = 'none';
+            }, 2000);
+        }
+
+        // --- Game Logic (Collision/Protection) ---
+
+        function updateBees() {
+            bees.forEach(bee => {
+                const dx = cat.x - bee.x;
+                const dy = cat.y - bee.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+                
+                if (!cat.safe) {
+                    // Move towards the cat
+                    bee.x += (dx / distance) * bee.speed;
+                    bee.y += (dy / distance) * bee.speed;
+                } else {
+                    // Simple oscillation when protected
+                    bee.x += Math.sin(Date.now() / 100) * 0.5; 
+                    bee.y += Math.cos(Date.now() / 100) * 0.5;
+                }
+                
+                // Check if bee hits the cat
+                if (distance < cat.radius + bee.radius && !cat.safe) {
+                    endGame(false, `एक मधुमक्खी Level ${currentLevel} पर बिल्ली तक पहुँच गई!`);
+                }
+                
+                // Simplified Collision Check for Bees vs Line 
+                if (line.length > 1) {
+                    let isTouchingLine = false;
+                    for (let i = 1; i < line.length; i++) {
+                        const A = line[i-1];
+                        const B = line[i];
+                        
+                        // Simple Bounding Box check around the line segment
+                        const box = {
+                            left: Math.min(A.x, B.x) - LINE_TOUCH_RADIUS,
+                            right: Math.max(A.x, B.x) + LINE_TOUCH_RADIUS,
+                            top: Math.min(A.y, B.y) - LINE_TOUCH_RADIUS,
+                            bottom: Math.max(A.y, B.y) + LINE_TOUCH_RADIUS
+                        };
+
+                        if (bee.x > box.left && bee.x < box.right &&
+                            bee.y > box.top && bee.y < box.bottom) {
+                            isTouchingLine = true;
+                            break; 
+                        } 
+                    }
+                    // Slow down bee if it touches the line barrier
+                    bee.speed = isTouchingLine ? 0.5 : BEE_BASE_SPEED * beeSpeedMultiplier;
+                } else {
+                    bee.speed = BEE_BASE_SPEED * beeSpeedMultiplier;
+                }
+            });
+        }
+
+        function checkProtection() {
+            if (line.length < 2) {
+                cat.safe = false;
+                return;
+            }
+
+            // Simplified Win Condition: If the line is drawn long enough, protection starts.
+            const minLineLength = canvas.width * 1.5; 
+            let totalLength = 0;
+            for (let i = 1; i < line.length; i++) {
+                const dx = line[i].x - line[i-1].x;
+                const dy = line[i].y - line[i-1].y;
+                totalLength += Math.sqrt(dx*dx + dy*dy);
+            }
+            
+            if (totalLength > minLineLength) {
+                 cat.safe = true;
+            } else {
+                cat.safe = false;
+            }
+
+
+            // Time-based Win Condition:
+            if (cat.safe) {
+                cat.protectedTime += 1 / 60; 
+                if (cat.protectedTime >= gameTime) {
+                    endGame(true, 'तैयार हो जाओ, अगला लेवल और भी चुनौतीपूर्ण होगा!'); 
+                }
+            }
+        }
+
+        // --- Event Handlers (Mobile Friendly) ---
+
+        function getPointerPos(e) {
+            const rect = canvas.getBoundingClientRect();
+            let x, y;
+            if (e.touches) {
+                x = e.touches[0].clientX - rect.left;
+                y = e.touches[0].clientY - rect.top;
+            } else {
+                x = e.clientX - rect.left;
+                y = e.clientY - rect.top;
+            }
+            return { x, y };
+        }
+
+        function startDrawing(e) {
+            if (!gameActive) return;
+            e.preventDefault();
+            drawing = true;
+            line = [];
+            const pos = getPointerPos(e);
+            line.push(pos);
+            cat.safe = false; // Protection is broken
+        }
+
+        function draw(e) {
+            if (!drawing || !gameActive) return;
+            e.preventDefault();
+            const pos = getPointerPos(e);
+            
+            // Prevent drawing too close to the cat
+            const dx = pos.x - cat.x;
+            const dy = pos.y - cat.y;
+            if (Math.sqrt(dx * dx + dy * dy) < cat.radius) {
+                return;
+            }
+            line.push(pos);
+        }
+
+        function stopDrawing(e) {
+            if (!drawing || !gameActive) return;
+            e.preventDefault();
+            drawing = false;
+            checkProtection(); 
+        }
+
+        // Bind events
+        canvas.addEventListener('mousedown', startDrawing);
+        canvas.addEventListener('mousemove', draw);
+        canvas.addEventListener('mouseup', stopDrawing);
+        canvas.addEventListener('mouseleave', stopDrawing); 
+
+        // Touch events for mobile compatibility
+        canvas.addEventListener('touchstart', startDrawing);
+        canvas.addEventListener('touchmove', draw);
+        canvas.addEventListener('touchend', stopDrawing);
+
+        // --- Game Flow Functions ---
+
+        function startGame(isNewLevel = false) {
+            document.getElementById('startScreen').classList.add('hidden');
+            document.getElementById('gameOverScreen').classList.add('hidden');
+            document.getElementById('gameWinScreen').classList.add('hidden');
+            canvas.style.display = 'block';
+            gameActive = true;
+            line = [];
+            cat.safe = false;
+            cat.protectedTime = 0;
+            
+            if (!isNewLevel) {
+                // Restarting from Level 1
+                currentLevel = 1;
+                baseBees = 8;
+                beeSpeedMultiplier = 1;
+            }
+            
+            // Apply level-based position changes (Dynamic Level Setup)
+            resizeCanvas(); // Resize first
+            if (currentLevel > 1) updateLevelDifficulty();
+            
+            levelDisplay.textContent = `Level ${currentLevel}`;
+            initBees();
+            
+            if (animationFrameId) cancelAnimationFrame(animationFrameId);
+            gameLoop();
+        }
+
+        function endGame(win, message) {
+            if (!gameActive) return;
+            gameActive = false;
+            cancelAnimationFrame(animationFrameId);
+            canvas.style.display = 'none';
+
+            if (win) {
+                document.getElementById('gameWinScreen').querySelector('h1').textContent = `Level ${currentLevel} पूरा! 🎉`;
+                document.getElementById('gameWinScreen').querySelector('.message').textContent = message;
+                startDiwaliAnimation(); // Diwali/Fireworks Animation
+            } else {
+                document.getElementById('gameOverScreen').querySelector('h1').textContent = `Game Over! 😭 (Level ${currentLevel})`;
+                document.getElementById('gameOverScreen').querySelector('.message').textContent = message;
+            }
+            
+            // Show the appropriate end screen
+            (win ? document.getElementById('gameWinScreen') : document.getElementById('gameOverScreen')).classList.remove('hidden');
+        }
+
+        function resetGame(isWin) {
+             // If win, update difficulty and start next level. If loss, restart from Level 1.
+             if (isWin) {
+                 updateLevelDifficulty(); // Next Level is prepared
+                 startGame(true); 
+             } else {
+                 startGame(false); // Restart from Level 1
+             }
+        }
+
+        function gameLoop() {
+            if (!gameActive) return;
+
+            // 1. Clear the canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // 2. Draw ground/platform
+            ctx.fillStyle = '#A0522D';
+            ctx.fillRect(0, cat.y + cat.radius, canvas.width, canvas.height - (cat.y + cat.radius));
+            
+            // 3. Draw game elements
+            drawBeehive();
+            drawCat(); 
+            drawLine();
+            drawBees();
+            drawTimer();
+
+            // 4. Update game logic
+            updateBees();
+            checkProtection(); 
+
+            // 5. Request next frame
+            animationFrameId = requestAnimationFrame(gameLoop);
+        }
+        
+        // Initial setup and event listeners
+        window.addEventListener('resize', resizeCanvas);
+        startButton.addEventListener('click', () => startGame(false));
+        
+        // Initial resize for correct screen size before game starts
+        resizeCanvas();
+
+    </script>
+</body>
+</html>
